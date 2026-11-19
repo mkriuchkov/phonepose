@@ -12,7 +12,7 @@ import kotlin.math.sqrt
  *
  * Written on the sensor thread, read on the odometry one.
  */
-class RotationHistory(private val capacity: Int = 256) {
+class RotationHistory(private val capacity: Int = 512) {
 
     private val times = LongArray(capacity)
     private val quats = FloatArray(capacity * 4)

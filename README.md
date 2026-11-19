@@ -20,12 +20,16 @@ imageReader.setOnImageAvailableListener({ r ->
     r.acquireLatestImage()?.use { odometer.onFrame(it, SystemClock.elapsedRealtimeNanos()) }
 }, cameraHandler)
 
-tracker.addListener { pose ->          // 100–200 times a second, sensor thread
+tracker.addListener { pose ->          // 200 times a second, sensor thread
     pose.x; pose.y; pose.z             // metres from where tracking started
     pose.yaw; pose.pitch; pose.roll    // radians
     pose.heightAboveFloor              // metres
-    pose.source                        // CAMERA, STEPS, ROTATION or NONE
+    pose.velocity(); pose.speed        // m/s, measured by the camera
+    pose.acceleration()                // m/s², world axes, gravity and bias taken out
+    pose.alongHeading(v)               // any world vector as forward, right, up
+    pose.source; pose.positionAtNs     // CAMERA, STEPS, ROTATION or NONE, and how fresh
 }
+tracker.rotationRate; tracker.cameraRate   // updates a second, actually measured
 val now = tracker.pose()               // or ask, from any thread
 ```
 
@@ -33,7 +37,7 @@ Each part of a `Pose` comes at its own rate, with the slow parts correcting the 
 
 | Stage | From | Rate | Gives |
 |---|---|---|---|
-| 1 | IMU (game rotation vector, accelerometer) | 100–200 Hz | orientation, standing still, walking rhythm |
+| 1 | IMU (game rotation vector, accelerometer) | 200 Hz | orientation, acceleration, standing still, walking rhythm |
 | 2 | Camera: floor visual odometry | 30 Hz | metric position, sidesteps and backing off included |
 | 2b | Pedometers, GPS speed | per step | position while the camera cannot see the floor |
 | 3 | `pose-vision`: detector, depth | 1–3 Hz | what stands where: obstacles on the `FloorMap` |

@@ -2,6 +2,8 @@ package com.mkryuchkov.pose
 
 import kotlin.math.asin
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -19,7 +21,9 @@ import kotlin.math.sqrt
  * - [rotation] comes from the IMU at sensor rate, typically 100–200 Hz.
  * - [position] comes from floor odometry at the camera's frame rate, typically 30 Hz, or from the
  *   pedometers while the camera cannot see the floor.
- * - [source] says which of those [position] came from.
+ * - [source] says which of those [position] came from, and [positionAtNs] when it last changed.
+ * - [velocity] is the camera's measured walking velocity; [acceleration] is the accelerometer's,
+ *   turned into the world frame with gravity and the sensor's own bias taken out.
  *
  * Immutable: hold on to one as long as you like.
  */
@@ -35,6 +39,12 @@ class Pose(
     val source: Source,
     /** How many floor points agreed on the camera's last move; 0 when it was not the camera. */
     val floorPoints: Int,
+    /** World velocity, m/s, x, y, z, smoothed over a fraction of a second. Zero while not measured. */
+    velocity: FloatArray = ZERO,
+    /** World acceleration without gravity, m/s², x, y, z, smoothed over a few readings. */
+    acceleration: FloatArray = ZERO,
+    /** When [position] last moved, on the same clock as [timeNs]; 0 if it never has. */
+    val positionAtNs: Long = 0L,
 ) {
 
     enum class Source {
@@ -53,6 +63,8 @@ class Pose(
 
     private val p = position.copyOf(3)
     private val q = quaternion.copyOf(4)
+    private val v = velocity.copyOf(3)
+    private val a = acceleration.copyOf(3)
 
     val x: Float get() = p[0]
     val y: Float get() = p[1]
@@ -61,6 +73,30 @@ class Pose(
     fun position(out: FloatArray = FloatArray(3)): FloatArray = p.copyInto(out)
 
     fun quaternion(out: FloatArray = FloatArray(4)): FloatArray = q.copyInto(out)
+
+    fun velocity(out: FloatArray = FloatArray(3)): FloatArray = v.copyInto(out)
+
+    fun acceleration(out: FloatArray = FloatArray(3)): FloatArray = a.copyInto(out)
+
+    /** Speed along the floor, m/s. */
+    val speed: Float get() = sqrt(v[0] * v[0] + v[1] * v[1])
+
+    /**
+     * [v], a world vector, as forward, right and up from where the camera looks, flattened onto
+     * the floor: forward is along [yaw], right a quarter turn clockwise from it, up is up. Into
+     * [out]. Looking straight up or down, where there is no forward, the world's y is used.
+     */
+    fun alongHeading(v: FloatArray, out: FloatArray = FloatArray(3)): FloatArray {
+        val heading = yaw.takeUnless { it.isNaN() } ?: 0f
+        val fx = sin(heading)
+        val fy = cos(heading)
+        val forward = v[0] * fx + v[1] * fy
+        val right = v[0] * fy - v[1] * fx
+        out[0] = forward
+        out[1] = right
+        out[2] = v[2]
+        return out
+    }
 
     /** Device-to-world rotation, row-major 3×3. */
     fun rotation(out: FloatArray = FloatArray(9)): FloatArray {
@@ -112,6 +148,7 @@ class Pose(
 
     companion object {
         private const val LEVEL_EPSILON = 0.01f
+        private val ZERO = FloatArray(3)
 
         val NONE = Pose(0L, FloatArray(3), floatArrayOf(0f, 0f, 0f, 1f), Calibration.DEFAULT.cameraHeight, Source.NONE, 0)
     }

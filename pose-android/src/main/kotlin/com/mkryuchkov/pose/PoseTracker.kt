@@ -115,6 +115,25 @@ class PoseTracker(
     private val latest = floatArrayOf(0f, 0f, 0f, 1f)
     private var latestAt = 0L
     private val listeners = CopyOnWriteArrayList<(Pose) -> Unit>()
+
+    /** Camera velocity, world m/s, from [move]; see [Pose.velocity]. */
+    private val velocity = FloatArray(3)
+    private var movedAt = 0L
+
+    /** World acceleration: its slow mean, which is gravity plus the sensor's bias, and what is left. */
+    private val accelMean = FloatArray(3)
+    private val linear = FloatArray(3)
+    private var accelPrimed = false
+
+    private val rotationMeter = RateMeter()
+    private val cameraMeter = RateMeter()
+
+    /**
+     * How many orientation readings, and camera moves, have come in a second lately — for anyone
+     * checking that the pose really is as fresh as it should be.
+     */
+    val rotationRate: Float get() = rotationMeter.hz(SystemClock.elapsedRealtimeNanos())
+    val cameraRate: Float get() = cameraMeter.hz(SystemClock.elapsedRealtimeNanos())
     private val vector = FloatArray(3)
     private val north = FloatArray(9)
 
@@ -226,9 +245,10 @@ class PoseTracker(
      */
     fun start() {
         manager.unregisterListener(this)
-        sensor?.let { manager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        // As fast as an app may ask without a special permission: the pose is only as fresh as these.
+        sensor?.let { manager.registerListener(this, it, MOTION_PERIOD_US) }
         northSensor?.let { manager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
-        accelerometer?.let { manager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        accelerometer?.let { manager.registerListener(this, it, MOTION_PERIOD_US) }
         if (stepsPermitted) {
             // No batching: a step reported a few seconds late is a room that lurches to catch up.
             for (s in listOfNotNull(stepDetector, stepCounter)) {
@@ -247,6 +267,12 @@ class PoseTracker(
         floorMap.clear()
         gait.reset()
         rhythm.reset()
+        velocity.fill(0f)
+        movedAt = 0L
+        accelPrimed = false
+        linear.fill(0f)
+        rotationMeter.reset()
+        cameraMeter.reset()
     }
 
     /**
@@ -285,6 +311,15 @@ class PoseTracker(
         val wx = walked[0]
         val wy = walked[1]
         report(now, dx, dy, wx, wy)
+        val nanos = SystemClock.elapsedRealtimeNanos()
+        if (movedAt != 0L && nanos > movedAt) {
+            val dt = (nanos - movedAt) / 1e9f
+            val share = ease(dt, VELOCITY_S)
+            velocity[0] += (wx / dt - velocity[0]) * share
+            velocity[1] += (wy / dt - velocity[1]) * share
+        }
+        movedAt = nanos
+        cameraMeter.tick(nanos)
         if (TRACK_WALKING) {
             position[0] += wx
             position[1] += wy
@@ -395,6 +430,7 @@ class PoseTracker(
             stillness.rotation(event.timestamp, q[0], q[1], q[2], q[3])
             q.copyInto(latest)
         }
+        rotationMeter.tick(SystemClock.elapsedRealtimeNanos())
         latestAt = event.timestamp
         glide(event.timestamp)
         if (listeners.isNotEmpty()) {
@@ -415,7 +451,10 @@ class PoseTracker(
             steps > 0 -> Pose.Source.STEPS
             else -> Pose.Source.ROTATION
         }
-        return Pose(latestAt, position, latest, calibration.cameraHeight, source, if (live) floorPoints else 0)
+        return Pose(
+            latestAt, position, latest, calibration.cameraHeight, source, if (live) floorPoints else 0,
+            if (live) velocity else STOPPED, linear, movedAt,
+        )
     }
 
     /**
@@ -566,6 +605,7 @@ class PoseTracker(
         val dt = if (accelAt == 0L) 0f else ((event.timestamp - accelAt) / 1e9f).coerceAtMost(MAX_DT_S)
         accelAt = event.timestamp
         toWorld(event.values, up)
+        settleAcceleration(dt)
         val vertical = up[2]
         if (rhythm.add(event.timestamp, vertical)) gait.footfall(event.timestamp)
         baseline += (vertical - baseline) * ease(dt, BASELINE_S)
@@ -616,6 +656,22 @@ class PoseTracker(
     private fun ease(dt: Float, seconds: Float): Float = dt / (seconds + dt)
 
     /**
+     * What is left of the world acceleration in [up] once its slow mean is taken off: gravity, and
+     * whatever bias this accelerometer has, both of which hardly change, are in the mean; walking,
+     * a push or a stop are not. Smoothed over a few readings, which is enough for reading it.
+     */
+    private fun settleAcceleration(dt: Float) {
+        if (!accelPrimed) {
+            up.copyInto(accelMean)
+            accelPrimed = true
+        }
+        for (k in 0..2) {
+            accelMean[k] += (up[k] - accelMean[k]) * ease(dt, GRAVITY_S)
+            linear[k] += (up[k] - accelMean[k] - linear[k]) * ease(dt, ACCEL_SMOOTH_S)
+        }
+    }
+
+    /**
      * One stride, in whatever direction the phone is facing, flattened onto the floor — unless the
      * camera is measuring the real thing.
      */
@@ -636,6 +692,20 @@ class PoseTracker(
 
     private companion object {
         const val GRAVITY = 9.81f
+
+        /**
+         * Acceleration: how slowly its mean follows, taking gravity and bias out, and how much
+         * what is left is smoothed. Velocity: how quickly it follows the camera's moves.
+         */
+        const val GRAVITY_S = 2f
+        const val ACCEL_SMOOTH_S = 0.08f
+        const val VELOCITY_S = 0.2f
+
+        /**
+         * 200 Hz, for orientation and acceleration: Android's ceiling for apps without the
+         * HIGH_SAMPLING_RATE_SENSORS permission since 12. The default "game" rate is only 50.
+         */
+        const val MOTION_PERIOD_US = 5_000
 
         /**
          * Set false to stop dead reckoning moving the camera at all, leaving rotation-only
@@ -702,6 +772,8 @@ class PoseTracker(
 
         /** Below this, the camera is looking too nearly straight up or down to have a heading. */
         const val LEVEL_EPSILON = 0.01f
+
+        val STOPPED = FloatArray(3)
 
         fun identity() = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
     }

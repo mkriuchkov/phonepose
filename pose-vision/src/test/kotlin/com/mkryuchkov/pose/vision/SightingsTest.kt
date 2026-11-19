@@ -46,6 +46,22 @@ class SightingsTest {
     }
 
     @Test
+    fun aRolledPhoneShownALevelSquarePlacesThingsWhereAnUprightOneDoes() {
+        // The same view with the phone turned 90° clockwise about the camera's axis: device x and y
+        // swap round, and the square was turned back by the quarter turn up in the room now makes.
+        val upright = tipped(Math.toRadians(30.0))
+        val rolled = FloatArray(9)
+        for (row in 0..2) {
+            rolled[row * 3] = -upright[row * 3 + 1]
+            rolled[row * 3 + 1] = upright[row * 3]
+            rolled[row * 3 + 2] = upright[row * 3 + 2]
+        }
+        val level = Sightings(1080, 2460, tanX, tanY, cameraHeight = 1.35f, roll = (-Math.PI / 2).toFloat())
+        val seen = boxAt(sightings.top + sightings.side * 0.8f)
+        assertEquals(sightings.distance(seen, upright), level.distance(seen, rolled), 0.01f)
+    }
+
+    @Test
     fun lowerOnScreenIsNearer() {
         val r = tipped(Math.toRadians(30.0))
         val near = sightings.distance(boxAt(sightings.top + sightings.side * 0.9f), r)

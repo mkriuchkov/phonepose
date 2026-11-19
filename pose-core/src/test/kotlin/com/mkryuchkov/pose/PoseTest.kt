@@ -65,6 +65,20 @@ class PoseTest {
     }
 
     @Test
+    fun forwardAndRightFollowTheHeading() {
+        // Looking along +x: +x is forward, −y is to the right.
+        val upright = turn(PI / 2, 1f, 0f, 0f)
+        val p = pose(multiply(turn(-PI / 2, 0f, 0f, 1f), upright))
+        val ahead = p.alongHeading(floatArrayOf(1f, 0f, 0.5f))
+        assertEquals(1f, ahead[0], 1e-5f)
+        assertEquals(0f, ahead[1], 1e-5f)
+        assertEquals(0.5f, ahead[2], 1e-5f)
+        val right = p.alongHeading(floatArrayOf(0f, -1f, 0f))
+        assertEquals(0f, right[0], 1e-5f)
+        assertEquals(1f, right[1], 1e-5f)
+    }
+
+    @Test
     fun aKnownWalkRescalesHeightAndStride() {
         val c = Calibration.DEFAULT.rescaledFor(measured = 12f, actual = 13.2f)
         assertEquals(1.35f * 1.1f, c.cameraHeight, 1e-4f)

@@ -27,7 +27,16 @@ class Sightings(
     private val tanHalfY: Float,
     /** How far above the floor the camera is carried, metres; see [Calibration.cameraHeight]. */
     private val cameraHeight: Float,
+    /**
+     * How far the square was turned back about the screen's centre before the detector saw it,
+     * radians clockwise, so that up in the room was up in the square; 0 for a square cut straight.
+     * The boxes are then in that level square, and are turned forward again to cast their feet.
+     * Detectors are trained on upright pictures, so a level square also finds more.
+     */
+    private val roll: Float = 0f,
 ) {
+    private val cos = kotlin.math.cos(roll)
+    private val sin = kotlin.math.sin(roll)
 
     /** The square the detector is shown, as top and side in screen pixels; it spans the width. */
     val side: Int get() = minOf(width, height)
@@ -43,9 +52,10 @@ class Sightings(
      */
     fun foot(seen: Detector.Seen, u: Float, rotation: FloatArray, out: FloatArray, at: Int = 0): Boolean {
         if (seen.bottom >= CUT_OFF) return false
-        val x = (seen.left + (seen.right - seen.left) * u) * side
-        val y = top + seen.bottom * side
-        return floorAt(x, y, rotation, out, at)
+        // From the level square back onto the screen, about its centre.
+        val dx = (seen.left + (seen.right - seen.left) * u) * side - width / 2f
+        val dy = top + seen.bottom * side - height / 2f
+        return floorAt(width / 2f + dx * cos - dy * sin, height / 2f + dx * sin + dy * cos, rotation, out, at)
     }
 
     /** How far away [seen] stands on the floor, or NaN. */
