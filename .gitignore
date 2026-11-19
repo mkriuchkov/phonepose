@@ -1,0 +1,15 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+.DS_Store
+build/
+.kotlin/
+.externalNativeBuild/
+.cxx/
+
+# Models are fetched by the build into .model/ (tens of MB each), never committed
+.model/
+
+# Recorded walks: hundreds of MB, and people in shot
+.takes/
